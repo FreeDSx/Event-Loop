@@ -1,0 +1,2 @@
+# FreeDSx Event Loop ![](https://github.com/FreeDSx/Event-Loop/workflows/Analysis/badge.svg) ![](https://github.com/FreeDSx/Event-Loop/workflows/Build/badge.svg) [![codecov](https://codecov.io/gh/FreeDSx/Event-Loop/branch/main/graph/badge.svg)](https://codecov.io/gh/FreeDSx/Event-Loop)
+This is an event loop used only by the FreeDSx libraries. It is not intended to be used as a general purpose event loop.
