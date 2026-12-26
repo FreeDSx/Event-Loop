@@ -27,6 +27,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\EventLoop\StreamPairsTrait;
 
 use function error_reporting;
+use function fclose;
 use function hrtime;
 use function pclose;
 use function pcntl_alarm;
@@ -285,6 +286,39 @@ final class ProcessTest extends TestCase
             $loop->release($process);
         });
         pclose($process);
+
+        self::assertTrue($isReady);
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function testAForkedChildThatClosesAStreamDoesNotEndTheWaitOfItsParent(PollerType $pollerType): void
+    {
+        [$near, $far] = self::streamPair();
+        $loop = EventLoop::create($pollerType);
+        $isReady = false;
+
+        $loop->run(function () use ($loop, $near, $far, &$isReady): void {
+            $loop->spawn(function () use ($loop, $near, $far): void {
+                $child = pcntl_fork();
+                if ($child === 0) {
+                    $loop->release($near);
+                    fclose($near);
+                    $this->endWithoutShutdown();
+                }
+                pcntl_waitpid(
+                    $child,
+                    $status,
+                );
+                self::write(
+                    $far,
+                    'data',
+                );
+            });
+            $isReady = $loop->awaitReadable(
+                $near,
+                1.0,
+            );
+        });
 
         self::assertTrue($isReady);
     }

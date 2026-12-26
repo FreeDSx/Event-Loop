@@ -24,6 +24,7 @@ use Time\Duration;
 use TypeError;
 
 use function get_resource_id;
+use function getmypid;
 
 /**
  * Waits with the polling API of PHP 8.6.
@@ -34,7 +35,9 @@ use function get_resource_id;
  */
 class NativePoller implements PollerInterface
 {
-    private readonly Context $context;
+    private Context $context;
+
+    private int $processId;
 
     /**
      * @var array<int, Watcher>
@@ -54,6 +57,7 @@ class NativePoller implements PollerInterface
     public function __construct()
     {
         $this->context = new Context();
+        $this->processId = self::currentProcessId();
     }
 
     public function watch(
@@ -83,6 +87,9 @@ class NativePoller implements PollerInterface
 
     public function forget(int $streamId): void
     {
+        if (self::currentProcessId() !== $this->processId) {
+            $this->startOver();
+        }
         if (isset($this->watchers[$streamId]) && $this->watchers[$streamId]->isActive()) {
             $this->watchers[$streamId]->remove();
         }
@@ -120,6 +127,23 @@ class NativePoller implements PollerInterface
         }
 
         return $ready;
+    }
+
+    /**
+     * A forked child would take the streams that it closes away from its parent.
+     */
+    private function startOver(): void
+    {
+        $this->watchers = [];
+        $this->wanted = [];
+        $this->registered = [];
+        $this->context = new Context();
+        $this->processId = self::currentProcessId();
+    }
+
+    private static function currentProcessId(): int
+    {
+        return getmypid() ?: throw new EventLoopException('The ID of the process is not available.');
     }
 
     /**
