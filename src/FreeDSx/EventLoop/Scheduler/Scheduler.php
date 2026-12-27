@@ -48,6 +48,11 @@ class Scheduler
     private const LONGEST_TIMEOUT_SECONDS = 4_611_686_018;
 
     /**
+     * Shorter turns leave more work half done at once, and the garbage collector scans all of it.
+     */
+    private const TURN = 20_000_000;
+
+    /**
      * @var SplQueue<array{Task, mixed}>
      */
     private SplQueue $ready;
@@ -58,6 +63,8 @@ class Scheduler
     private array $tasks = [];
 
     private ?Task $current = null;
+
+    private int $turnStart = 0;
 
     private bool $isRunning = false;
 
@@ -123,6 +130,16 @@ class Scheduler
         }
 
         return $this->current;
+    }
+
+    /**
+     * Returns false outside of a task.
+     */
+    public function isTurnOver(): bool
+    {
+        return $this->current !== null
+            && $this->current->isCurrent()
+            && hrtime(true) - $this->turnStart >= self::TURN;
     }
 
     /**
@@ -209,6 +226,7 @@ class Scheduler
             [$task, $value] = $this->ready->dequeue();
 
             $this->current = $task;
+            $this->turnStart = hrtime(true);
             try {
                 $hasEnded = $task->run($value);
             } finally {

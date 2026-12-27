@@ -123,6 +123,16 @@ final class EventLoop
     }
 
     /**
+     * Whether this task has gone on for so long that it should let the others run.
+     *
+     * @return bool false outside of a task.
+     */
+    public function isTurnOver(): bool
+    {
+        return $this->scheduler->isTurnOver();
+    }
+
+    /**
      * Waits until there is something to read or the connection is lost.
      *
      * @param resource $stream

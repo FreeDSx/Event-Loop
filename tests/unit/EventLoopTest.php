@@ -31,6 +31,8 @@ use const INF;
 
 final class EventLoopTest extends TestCase
 {
+    private const SHORTER_THAN_A_TURN = 5_000_000;
+
     private EventLoop $subject;
 
     protected function setUp(): void
@@ -104,6 +106,73 @@ final class EventLoopTest extends TestCase
         self::assertGreaterThanOrEqual(
             20_000_000,
             hrtime(true) - $started,
+        );
+    }
+
+    public function test_a_turn_ends_after_a_while(): void
+    {
+        $isOver = false;
+
+        $this->subject->run(function () use (&$isOver): void {
+            $this->useUpTurn();
+            $isOver = $this->subject->isTurnOver();
+        });
+
+        self::assertTrue($isOver);
+    }
+
+    public function test_a_task_has_a_whole_turn_after_another_one_used_up_its_own(): void
+    {
+        $lasted = 0;
+
+        $this->subject->run(function () use (&$lasted): void {
+            $this->useUpTurn();
+            $ended = hrtime(true);
+            $this->subject->spawn(function () use (&$lasted, $ended): void {
+                $this->useUpTurn();
+                $lasted = hrtime(true) - $ended;
+            });
+        });
+
+        self::assertGreaterThanOrEqual(
+            self::SHORTER_THAN_A_TURN,
+            $lasted,
+        );
+    }
+
+    public function test_a_task_has_a_whole_turn_after_it_let_the_others_run(): void
+    {
+        $lasted = 0;
+
+        $this->subject->run(function () use (&$lasted): void {
+            $this->useUpTurn();
+            $ended = hrtime(true);
+            $this->subject->sleep(0);
+            $this->useUpTurn();
+            $lasted = hrtime(true) - $ended;
+        });
+
+        self::assertGreaterThanOrEqual(
+            self::SHORTER_THAN_A_TURN,
+            $lasted,
+        );
+    }
+
+    public function test_there_is_no_turn_to_end_outside_of_a_task(): void
+    {
+        $isOver = [];
+
+        $this->subject->run(function () use (&$isOver): void {
+            $this->useUpTurn();
+            (new Fiber(function () use (&$isOver): void {
+                $isOver[] = $this->subject->isTurnOver();
+            }))->start();
+        });
+        $isOver[] = $this->subject->isTurnOver();
+
+        self::assertSame(
+            [false, false],
+            $isOver,
         );
     }
 
@@ -364,6 +433,17 @@ final class EventLoopTest extends TestCase
             100_000,
             $grown,
         );
+    }
+
+    /**
+     * Gives up after a second.
+     */
+    private function useUpTurn(): void
+    {
+        $started = hrtime(true);
+        while (!$this->subject->isTurnOver() && hrtime(true) - $started < 1_000_000_000) {
+            continue;
+        }
     }
 
     private function assertDeadlockWithinASecond(
