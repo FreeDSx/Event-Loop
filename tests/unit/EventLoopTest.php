@@ -140,6 +140,28 @@ final class EventLoopTest extends TestCase
         );
     }
 
+    public function test_each_task_of_a_round_has_a_whole_turn(): void
+    {
+        $ended = 0;
+        $lasted = 0;
+
+        $this->subject->run(function () use (&$ended, &$lasted): void {
+            $this->subject->spawn(function () use (&$ended): void {
+                $this->useUpTurn();
+                $ended = hrtime(true);
+            });
+            $this->subject->spawn(function () use (&$ended, &$lasted): void {
+                $this->useUpTurn();
+                $lasted = hrtime(true) - $ended;
+            });
+        });
+
+        self::assertGreaterThanOrEqual(
+            self::SHORTER_THAN_A_TURN,
+            $lasted,
+        );
+    }
+
     public function test_a_task_has_a_whole_turn_after_it_let_the_others_run(): void
     {
         $lasted = 0;
