@@ -15,6 +15,7 @@ namespace FreeDSx\EventLoop;
 
 use Closure;
 use FreeDSx\EventLoop\Exception\EventLoopException;
+use FreeDSx\EventLoop\Exception\TaskNotStartedException;
 use FreeDSx\EventLoop\Scheduler\Scheduler;
 use FreeDSx\EventLoop\Scheduler\Task;
 use FreeDSx\EventLoop\Scheduler\Wakeup;
@@ -56,6 +57,7 @@ final class TaskGroup
      * An exception that leaves the task stops the loop.
      *
      * @throws EventLoopException when the loop is not running.
+     * @throws TaskNotStartedException when there is no memory for the task.
      */
     public function spawn(Closure $task): void
     {

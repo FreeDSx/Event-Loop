@@ -16,14 +16,18 @@ namespace Tests\Unit\FreeDSx\EventLoop;
 use Closure;
 use FreeDSx\EventLoop\Channel;
 use FreeDSx\EventLoop\EventLoop;
+use FreeDSx\EventLoop\Exception\TaskNotStartedException;
 use FreeDSx\EventLoop\TaskGroup;
 use LogicException;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\FreeDSx\EventLoop\TaskMemoryTrait;
 
 use function usleep;
 
 final class TaskGroupTest extends TestCase
 {
+    use TaskMemoryTrait;
+
     private EventLoop $loop;
 
     private TaskGroup $subject;
@@ -135,6 +139,28 @@ final class TaskGroupTest extends TestCase
         });
 
         self::assertFalse($hasEnded);
+    }
+
+    public function test_it_does_not_wait_for_a_task_that_was_refused(): void
+    {
+        $isRefused = false;
+        $hasWaited = false;
+
+        $this->loop->run(function () use (&$isRefused, &$hasWaited): void {
+            self::withoutMemoryForTasks(function () use (&$isRefused): void {
+                try {
+                    $this->subject->spawn(static fn() => null);
+                } catch (TaskNotStartedException) {
+                    $isRefused = true;
+                }
+            });
+            $hasWaited = $this->subject->wait();
+        });
+
+        self::assertSame(
+            [true, true],
+            [$isRefused, $hasWaited],
+        );
     }
 
     public function test_there_is_nothing_to_wait_for_without_tasks(): void

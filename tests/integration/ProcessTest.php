@@ -15,17 +15,24 @@ namespace Tests\Integration\FreeDSx\EventLoop;
 
 use Closure;
 use ErrorException;
+use Fiber;
+use FiberError;
 use FreeDSx\EventLoop\Channel;
 use FreeDSx\EventLoop\EventLoop;
 use FreeDSx\EventLoop\Exception\ChannelClosedException;
 use FreeDSx\EventLoop\Exception\EventLoopException;
+use FreeDSx\EventLoop\Exception\TaskNotStartedException;
 use FreeDSx\EventLoop\Poller\PollerType;
 use FreeDSx\EventLoop\TaskGroup;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\EventLoop\StreamPairsTrait;
+use Tests\Support\FreeDSx\EventLoop\TaskMemoryTrait;
+use Throwable;
 
+use function array_keys;
 use function error_reporting;
 use function fclose;
 use function hrtime;
@@ -55,6 +62,7 @@ use const SIGUSR1;
 final class ProcessTest extends TestCase
 {
     use StreamPairsTrait;
+    use TaskMemoryTrait;
 
     private const TIMEOUT = 10.0;
 
@@ -383,6 +391,100 @@ final class ProcessTest extends TestCase
         self::assertSame(
             'from the task',
             $received,
+        );
+    }
+
+    /**
+     * @return array<string, array{Closure(): mixed, class-string<Throwable>}>
+     */
+    public static function failingHandlerProvider(): array
+    {
+        return [
+            'an exception' => [
+                static fn() => throw new LogicException('Failed.'),
+                LogicException::class,
+            ],
+            'a wait' => [
+                static fn() => Fiber::suspend(),
+                FiberError::class,
+            ],
+        ];
+    }
+
+    /**
+     * @param Closure(): mixed $handler
+     * @param class-string<Throwable> $expected
+     */
+    #[DataProvider('failingHandlerProvider')]
+    public function testAFailureOfASignalHandlerKeepsItsClassWhileATaskIsStarted(
+        Closure $handler,
+        string $expected,
+    ): void {
+        $loop = EventLoop::create();
+        /** @var bool $isStarting */
+        $isStarting = false;
+        $failures = [];
+        pcntl_async_signals(true);
+        pcntl_signal(
+            SIGUSR1,
+            static function () use ($handler, &$isStarting): void {
+                if ($isStarting) {
+                    $isStarting = false;
+                    $handler();
+                }
+            },
+        );
+        $child = $this->sendSignalsFor(0.3);
+
+        try {
+            $loop->run(static function () use ($loop, &$isStarting, &$failures): void {
+                $end = hrtime(true) + 300_000_000;
+                while (hrtime(true) < $end) {
+                    try {
+                        $isStarting = true;
+                        $loop->spawn(static fn() => null);
+                        $isStarting = false;
+                    } catch (Throwable $e) {
+                        $failures[$e::class] = true;
+                    }
+                    $loop->sleep(0);
+                }
+            });
+        } finally {
+            pcntl_waitpid(
+                $child,
+                $status,
+            );
+        }
+
+        self::assertSame(
+            [$expected],
+            array_keys($failures),
+        );
+    }
+
+    public function testATaskOfASignalHandlerStopsTheLoopWhenItsFirstTurnFindsNoMemory(): void
+    {
+        $loop = EventLoop::create();
+        $isRefused = true;
+        $hasStopped = false;
+
+        try {
+            $loop->run(function () use ($loop, &$isRefused): void {
+                self::withoutMemoryForTasks(function () use ($loop, &$isRefused): void {
+                    $isRefused = $this->isRefusedInASignalHandler(
+                        static fn() => $loop->spawn(static fn() => null),
+                    );
+                    $loop->sleep(0);
+                });
+            });
+        } catch (TaskNotStartedException) {
+            $hasStopped = true;
+        }
+
+        self::assertSame(
+            [false, true],
+            [$isRefused, $hasStopped],
         );
     }
 

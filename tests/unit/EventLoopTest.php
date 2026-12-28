@@ -19,9 +19,11 @@ use FreeDSx\EventLoop\Channel;
 use FreeDSx\EventLoop\EventLoop;
 use FreeDSx\EventLoop\Exception\DeadlockException;
 use FreeDSx\EventLoop\Exception\EventLoopException;
+use FreeDSx\EventLoop\Exception\TaskNotStartedException;
 use LogicException;
 use PHPUnit\Framework\TestCase;
 use stdClass;
+use Tests\Support\FreeDSx\EventLoop\TaskMemoryTrait;
 use WeakMap;
 
 use function hrtime;
@@ -31,6 +33,8 @@ use const INF;
 
 final class EventLoopTest extends TestCase
 {
+    use TaskMemoryTrait;
+
     private const SHORTER_THAN_A_TURN = 5_000_000;
 
     private EventLoop $subject;
@@ -278,6 +282,81 @@ final class EventLoopTest extends TestCase
 
             throw new LogicException('The cause.');
         });
+    }
+
+    public function test_a_task_without_memory_is_refused_and_the_others_go_on(): void
+    {
+        $hasRun = false;
+        $isRefused = false;
+        $ended = [];
+
+        $this->subject->run(function () use (&$hasRun, &$isRefused, &$ended): void {
+            $this->subject->spawn(function () use (&$ended): void {
+                $this->subject->sleep(0);
+                $ended[] = 'before';
+            });
+            self::withoutMemoryForTasks(function () use (&$hasRun, &$isRefused): void {
+                try {
+                    $this->subject->spawn(static function () use (&$hasRun): void {
+                        $hasRun = true;
+                    });
+                } catch (TaskNotStartedException) {
+                    $isRefused = true;
+                }
+            });
+            $this->subject->spawn(static function () use (&$ended): void {
+                $ended[] = 'after';
+            });
+        });
+
+        self::assertSame(
+            [true, false],
+            [$isRefused, $hasRun],
+        );
+        self::assertEqualsCanonicalizing(
+            ['before', 'after'],
+            $ended,
+        );
+    }
+
+    public function test_it_can_run_again_after_there_was_no_memory_to_start_it(): void
+    {
+        $hasRun = false;
+        $isRefused = false;
+        self::withoutMemoryForTasks(function () use (&$isRefused): void {
+            try {
+                $this->subject->run(static fn() => null);
+            } catch (TaskNotStartedException) {
+                $isRefused = true;
+            }
+        });
+
+        $this->subject->run(static function () use (&$hasRun): void {
+            $hasRun = true;
+        });
+
+        self::assertSame(
+            [true, true],
+            [$isRefused, $hasRun],
+        );
+    }
+
+    public function test_a_stopped_loop_does_not_run_the_tasks_that_had_no_turn_yet(): void
+    {
+        $hasRun = false;
+
+        try {
+            $this->subject->run(function () use (&$hasRun): void {
+                $this->subject->spawn(static function () use (&$hasRun): void {
+                    $hasRun = true;
+                });
+
+                throw new LogicException('Failed.');
+            });
+        } catch (LogicException) {
+        }
+
+        self::assertFalse($hasRun);
     }
 
     public function test_it_can_run_again_after_an_exception(): void

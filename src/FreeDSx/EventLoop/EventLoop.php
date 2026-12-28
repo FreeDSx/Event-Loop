@@ -18,6 +18,7 @@ use FreeDSx\EventLoop\Exception\ChannelClosedException;
 use FreeDSx\EventLoop\Exception\DeadlockException;
 use FreeDSx\EventLoop\Exception\EventLoopException;
 use FreeDSx\EventLoop\Exception\StreamReleasedException;
+use FreeDSx\EventLoop\Exception\TaskNotStartedException;
 use FreeDSx\EventLoop\Exception\TimeoutException;
 use FreeDSx\EventLoop\Exception\TooManyStreamsException;
 use FreeDSx\EventLoop\Poller\Interest;
@@ -47,6 +48,7 @@ final class EventLoop
         ChannelClosedException::class,
         DeadlockException::class,
         StreamReleasedException::class,
+        TaskNotStartedException::class,
         TimeoutException::class,
         TooManyStreamsException::class,
     ];
@@ -88,6 +90,7 @@ final class EventLoop
      *
      * @throws DeadlockException when tasks are left that nothing can wake.
      * @throws EventLoopException when the loop is already running.
+     * @throws TaskNotStartedException when there is no memory for a task.
      * @throws Throwable when a task throws it.
      */
     public function run(Closure $main): void
@@ -102,6 +105,7 @@ final class EventLoop
      * An exception that leaves the task stops the loop.
      *
      * @throws EventLoopException when the loop is not running.
+     * @throws TaskNotStartedException when there is no memory for the task.
      */
     public function spawn(Closure $task): void
     {

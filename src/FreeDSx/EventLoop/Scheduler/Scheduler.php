@@ -16,6 +16,7 @@ namespace FreeDSx\EventLoop\Scheduler;
 use Closure;
 use FreeDSx\EventLoop\Exception\DeadlockException;
 use FreeDSx\EventLoop\Exception\EventLoopException;
+use FreeDSx\EventLoop\Exception\TaskNotStartedException;
 use SplQueue;
 use Throwable;
 
@@ -103,6 +104,7 @@ class Scheduler
 
     /**
      * @throws EventLoopException
+     * @throws TaskNotStartedException when there is no memory for the task.
      */
     public function spawn(Closure $work): Task
     {
@@ -111,6 +113,7 @@ class Scheduler
         }
 
         $task = new Task($work);
+        $task->prepare();
         $this->tasks[spl_object_id($task)] = $task;
         $this->ready->enqueue([
             $task,

@@ -14,9 +14,11 @@ declare(strict_types=1);
 namespace FreeDSx\EventLoop\Scheduler;
 
 use Closure;
+use Exception;
 use Fiber;
 use FiberError;
 use FreeDSx\EventLoop\Exception\EventLoopException;
+use FreeDSx\EventLoop\Exception\TaskNotStartedException;
 
 /**
  * Work that can pause and go on later.
@@ -36,7 +38,27 @@ class Task
 
     public function __construct(Closure $work)
     {
-        $this->fiber = new Fiber($work);
+        $this->fiber = new Fiber(static function () use ($work): void {
+            Fiber::suspend();
+            $work();
+        });
+    }
+
+    /**
+     * Takes the memory for the work ahead of its first turn.
+     *
+     * @throws TaskNotStartedException when there is none left.
+     */
+    public function prepare(): void
+    {
+        try {
+            $this->start();
+        } catch (FiberError $e) {
+            // PHP cannot do this everywhere, and the first turn makes up for it.
+            if ($this->isStarted()) {
+                throw $e;
+            }
+        }
     }
 
     /**
@@ -72,19 +94,21 @@ class Task
 
     /**
      * Returns whether the work has ended.
+     *
+     * @throws TaskNotStartedException when there is no memory for the work.
      */
     public function run(mixed $value): bool
     {
-        if ($this->fiber === null) {
+        $fiber = $this->fiber;
+        if ($fiber === null) {
             return true;
         }
-        if ($this->fiber->isStarted()) {
-            $this->fiber->resume($value);
-        } else {
-            $this->fiber->start();
+        if (!$fiber->isStarted()) {
+            $this->start();
         }
+        $fiber->resume($value);
 
-        return $this->fiber->isTerminated();
+        return $fiber->isTerminated();
     }
 
     /**
@@ -118,5 +142,27 @@ class Task
     {
         $this->isWaiting = false;
         $this->fiber = null;
+    }
+
+    private function start(): void
+    {
+        try {
+            $this->fiber?->start();
+        } catch (Exception $e) {
+            // A signal handler can throw its own exception here.
+            if ($e::class !== Exception::class || $this->isStarted()) {
+                throw $e;
+            }
+
+            throw new TaskNotStartedException(
+                'There is no memory for another task.',
+                previous: $e,
+            );
+        }
+    }
+
+    private function isStarted(): bool
+    {
+        return $this->fiber?->isStarted() === true;
     }
 }
