@@ -394,6 +394,79 @@ final class ProcessTest extends TestCase
         );
     }
 
+    public function testASignalIsHandledOnceTheRunningTaskPauses(): void
+    {
+        $loop = EventLoop::create();
+        $handled = 0;
+        $seen = [];
+        $this->onUserSignal(static function () use (&$handled): void {
+            $handled++;
+        });
+
+        $loop->run(static function () use ($loop, &$handled, &$seen): void {
+            posix_kill(
+                posix_getpid(),
+                SIGUSR1,
+            );
+            $seen[] = $handled;
+            $loop->sleep(0);
+            $seen[] = $handled;
+        });
+
+        self::assertSame(
+            [0, 1],
+            $seen,
+        );
+    }
+
+    public function testASignalFromTheLastTaskToRunStillWakesAWaitingOne(): void
+    {
+        $loop = EventLoop::create();
+        $stop = new Channel($loop);
+        $isStopped = false;
+        $this->onUserSignal($stop->close(...));
+
+        $loop->run(static function () use ($loop, $stop, &$isStopped): void {
+            $loop->spawn(static fn() => posix_kill(
+                posix_getpid(),
+                SIGUSR1,
+            ));
+            try {
+                $stop->pop();
+            } catch (ChannelClosedException) {
+                $isStopped = true;
+            }
+        });
+
+        self::assertTrue($isStopped);
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function testASignalDuringAWaitIsHandledWithoutAsynchronousSignals(PollerType $pollerType): void
+    {
+        [$near, $far] = self::streamPair();
+        $loop = EventLoop::create($pollerType);
+        $stop = new Channel($loop);
+        $isStopped = false;
+        $this->onAlarm($stop->close(...));
+        pcntl_async_signals(false);
+
+        $loop->run(static function () use ($loop, $stop, $near, $far, &$isStopped): void {
+            $loop->spawn(static fn() => $loop->awaitReadable($near));
+            try {
+                $stop->pop(self::TIMEOUT);
+            } catch (ChannelClosedException) {
+                $isStopped = true;
+            }
+            self::write(
+                $far,
+                'done',
+            );
+        });
+
+        self::assertTrue($isStopped);
+    }
+
     /**
      * @return array<string, array{Closure(): mixed, class-string<Throwable>}>
      */
@@ -593,6 +666,14 @@ final class ProcessTest extends TestCase
             usleep(20);
         }
         $this->endWithoutShutdown();
+    }
+
+    private function onUserSignal(Closure $handler): void
+    {
+        pcntl_signal(
+            SIGUSR1,
+            static fn() => $handler(),
+        );
     }
 
     private function onAlarm(Closure $handler): void

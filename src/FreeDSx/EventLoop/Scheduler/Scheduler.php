@@ -21,9 +21,11 @@ use SplQueue;
 use Throwable;
 
 use function count;
+use function function_exists;
 use function hrtime;
 use function max;
 use function min;
+use function pcntl_signal_dispatch;
 use function spl_object_id;
 use function sprintf;
 
@@ -207,6 +209,7 @@ class Scheduler
         if ($this->tasks === []) {
             return;
         }
+        self::handleSignals();
         if ($this->ready->isEmpty() && $this->timers->isEmpty() && $streams->isEmpty()) {
             throw new DeadlockException(sprintf(
                 'Nothing can wake the %d tasks that are left.',
@@ -240,6 +243,16 @@ class Scheduler
                 unset($this->tasks[spl_object_id($task)]);
                 $task->end();
             }
+        }
+    }
+
+    /**
+     * Older PHP versions drop an asynchronous signal that arrives while an exception is thrown.
+     */
+    private static function handleSignals(): void
+    {
+        if (function_exists('pcntl_signal_dispatch')) {
+            pcntl_signal_dispatch();
         }
     }
 
