@@ -19,7 +19,6 @@ jobs:
         with:
           php-version: ${{ matrix.php-versions }}
           coverage: none
-          tools: composer:2.9
 
       - name: Get Composer Cache Directory
         id: composer-cache
